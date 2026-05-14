@@ -113,11 +113,22 @@ class Reranker:
         query: str,
         hits: list[RankedHit],
         top_k: int | None = None,
+        trust_deltas: dict[str, float] | None = None,
     ) -> list[RankedHit]:
-        """Rerank `hits` for `query`, return top_k by cross-encoder score."""
+        """Rerank `hits` for `query`, return top_k by cross-encoder score.
+
+        Args:
+            trust_deltas: optional {chunk_id: delta} adjustments from
+                operator-edit feedback. Each chunk's score is shifted by
+                its delta before final sorting. Deltas should typically
+                be in the range [-0.5, +0.5] — the cross-encoder score
+                scale is roughly that of a logit, so 0.1 is a meaningful
+                nudge but not a steamroll.
+        """
         if not hits:
             return []
         top_k = top_k or settings.rerank_top_k
+        trust_deltas = trust_deltas or {}
 
         pairs = [(query, h.text) for h in hits]
         scores = self.model.predict(
@@ -127,16 +138,15 @@ class Reranker:
             convert_to_numpy=True,
         )
 
-        # Rebuild hits with cross-encoder scores in `score`, original
-        # fusion score moved to metadata-style provenance.
         rescored: list[RankedHit] = []
         for h, s in zip(hits, scores):
+            adjusted = float(s) + trust_deltas.get(h.id, 0.0)
             rescored.append(
                 RankedHit(
                     id=h.id,
                     text=h.text,
                     metadata=h.metadata,
-                    score=float(s),
+                    score=adjusted,
                     sources={**h.sources, "rerank_prefusion_score": 0},
                 )
             )

@@ -47,25 +47,24 @@ class HybridRetriever:
         bm25_k: int | None = None,
         where: dict[str, Any] | None = None,
         rerank: bool = True,
+        trust_deltas: dict[str, float] | None = None,
     ) -> list[RankedHit]:
         """Single-query retrieval. Returns reranked top_k hits."""
         top_k = top_k or settings.rerank_top_k
         dense_k = dense_k or settings.dense_top_k
         bm25_k = bm25_k or settings.bm25_top_k
 
-        # 1. Dense
         dense_hits = self._dense_retrieve(query, dense_k, where)
-        # 2. BM25
         bm25_hits = self.bm25.query(query, top_k=bm25_k, where=where)
 
-        # 3. Fuse via RRF
         fused = reciprocal_rank_fusion(
             {"dense": dense_hits, "bm25": bm25_hits}
         )
 
-        # 4. Rerank
         if rerank and fused:
-            return self.reranker.rerank(query, fused, top_k=top_k)
+            return self.reranker.rerank(
+                query, fused, top_k=top_k, trust_deltas=trust_deltas
+            )
         return fused[:top_k]
 
     # ----- multi-query retrieval (for query planner output) -------------- #
@@ -77,13 +76,9 @@ class HybridRetriever:
         dense_k: int | None = None,
         bm25_k: int | None = None,
         where: dict[str, Any] | None = None,
+        trust_deltas: dict[str, float] | None = None,
     ) -> list[RankedHit]:
-        """Run several queries, fuse all of their results into one ranking.
-
-        Strategy: gather each query's pre-rerank fused list, then RRF across
-        all of them. Rerank once at the end against the ORIGINAL drafting
-        intent (joined queries) to get final ordering.
-        """
+        """Run several queries, fuse all of their results into one ranking."""
         top_k = top_k or settings.rerank_top_k
         dense_k = dense_k or settings.dense_top_k
         bm25_k = bm25_k or settings.bm25_top_k
@@ -97,12 +92,12 @@ class HybridRetriever:
             )
             per_query_lists[f"q{i}"] = fused
 
-        # Cross-query fusion
         combined = reciprocal_rank_fusion(per_query_lists)
 
-        # Final rerank against a representative query (concat of all)
         rerank_query = " ".join(queries)
-        return self.reranker.rerank(rerank_query, combined, top_k=top_k)
+        return self.reranker.rerank(
+            rerank_query, combined, top_k=top_k, trust_deltas=trust_deltas
+        )
 
     # ----- internals ----------------------------------------------------- #
 

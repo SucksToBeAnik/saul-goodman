@@ -1,0 +1,356 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Edit trace</title>
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+         margin: 0; color: #1a1a1a; background: #fafafa; }
+  header { background: #fff; border-bottom: 1px solid #ddd; padding: 1rem 1.5rem;
+           display: flex; justify-content: space-between; align-items: center; }
+  header h1 { font-size: 1.05rem; margin: 0; }
+  header .actions { display: flex; gap: 0.5rem; }
+  button { font: inherit; padding: 0.5rem 1rem; border-radius: 5px;
+           border: 1px solid #ccc; background: #fff; cursor: pointer; }
+  button.primary { background: #2a6df4; color: white; border-color: #2a6df4; }
+  button.primary:hover { background: #1f5dd5; }
+  button:disabled { opacity: 0.5; cursor: not-allowed; }
+  .task { padding: 0.7rem 1.5rem; background: #f0f0f0; font-size: 0.92rem; }
+  .task strong { color: #555; }
+  main { display: grid; grid-template-columns: 1.4fr 1fr; gap: 0;
+         min-height: calc(100vh - 110px); }
+  .pane { padding: 1.25rem 1.5rem; overflow-y: auto; }
+  .pane.left { border-right: 1px solid #ddd; background: #fff; }
+  .pane h2 { font-size: 0.95rem; text-transform: uppercase; letter-spacing: 0.04em;
+             color: #555; margin: 0 0 0.6rem; }
+  /* Claim cards */
+  .claim { background: #fff; border: 1px solid #ddd; border-radius: 6px;
+           padding: 0.7rem 0.8rem; margin-bottom: 0.6rem;
+           transition: background 0.15s, border-color 0.15s; }
+  .claim.added { border-left: 3px solid #2a9d4a; }
+  .claim.deleted { opacity: 0.45; text-decoration: line-through; }
+  .claim.modified { border-left: 3px solid #d4a017; }
+  .claim textarea { width: 100%; border: none; resize: vertical; font: inherit;
+                    min-height: 2.4rem; padding: 0.3rem; outline: none;
+                    background: transparent; }
+  .claim textarea:focus { background: #fffbe6; }
+  .meta-row { display: flex; gap: 0.6rem; align-items: center; flex-wrap: wrap;
+              margin-top: 0.4rem; font-size: 0.82rem; color: #555; }
+  .meta-row select { font: inherit; padding: 0.15rem 0.3rem; }
+  .pill { display: inline-block; padding: 0.1rem 0.45rem; border-radius: 3px;
+          background: #eef; color: #225; font-size: 0.78rem; cursor: pointer;
+          user-select: none; }
+  .pill.removable:hover { background: #fcc; color: #722; }
+  .pill input { width: 3.5rem; border: 1px solid #aaa; padding: 0.05rem 0.2rem;
+                font-size: 0.78rem; }
+  .row-actions button { padding: 0.2rem 0.5rem; font-size: 0.78rem; }
+  .add-claim { margin: 0.8rem 0 1.5rem; }
+  /* Evidence sidebar */
+  .evidence { background: #fff; border: 1px solid #ddd; border-radius: 6px;
+              padding: 0.6rem 0.8rem; margin-bottom: 0.6rem; font-size: 0.88rem; }
+  .evidence .header { font-family: ui-monospace, Menlo, monospace;
+                      font-size: 0.78rem; color: #555; margin-bottom: 0.4rem; }
+  .evidence pre { white-space: pre-wrap; word-break: break-word; margin: 0;
+                  font-family: inherit; max-height: 14rem; overflow-y: auto; }
+  .evidence .cite-btn { float: right; }
+  .toast { position: fixed; bottom: 1.5rem; right: 1.5rem;
+           background: #1a1a1a; color: #fff; padding: 0.7rem 1rem;
+           border-radius: 5px; opacity: 0; transition: opacity 0.2s;
+           pointer-events: none; }
+  .toast.show { opacity: 1; }
+  .badge { display: inline-block; padding: 0.05rem 0.4rem; background: #eee;
+           border-radius: 3px; font-size: 0.72rem; color: #555;
+           margin-left: 0.3rem; }
+  .ungrounded { color: #c0392b; font-weight: 600; }
+</style>
+</head>
+<body>
+
+<header>
+  <div>
+    <h1>Edit trace <code id="trace-id">__TRACE_ID__</code></h1>
+  </div>
+  <div class="actions">
+    <button onclick="resetAll()">Reset</button>
+    <button onclick="saveAndQuit(false)">Save without learning</button>
+    <button class="primary" onclick="saveAndQuit(true)">Save &amp; learn</button>
+  </div>
+</header>
+
+<div class="task"><strong>Task:</strong> <span id="task-text">__TASK__</span></div>
+
+<main>
+  <div class="pane left">
+    <h2>Claims</h2>
+    <div id="claims"></div>
+    <div class="add-claim">
+      <button onclick="addClaim()">+ Add claim</button>
+    </div>
+  </div>
+  <div class="pane right">
+    <h2>Evidence</h2>
+    <div id="evidence"></div>
+  </div>
+</main>
+
+<div class="toast" id="toast"></div>
+
+<script>
+// ---- Injected payload from the server ---------------------------------- //
+const PAYLOAD = __PAYLOAD__;
+// Working state — what we'll POST when the operator clicks save.
+let claims = PAYLOAD.claims.map((c, i) => ({
+  original_index: i,
+  text: c.text || "",
+  evidence_ids: [...(c.valid_citations || c.evidence_ids || [])],
+  confidence: c.confidence || "medium",
+  _deleted: false,
+}));
+
+function renderClaims() {
+  const root = document.getElementById('claims');
+  root.innerHTML = "";
+  claims.forEach((c, idx) => {
+    if (c._deleted && c.original_index === null) return; // never had it
+    const orig = c.original_index !== null ? PAYLOAD.claims[c.original_index] : null;
+    const isAdded = c.original_index === null;
+    const isModified = orig && (
+      orig.text !== c.text ||
+      JSON.stringify((orig.valid_citations || orig.evidence_ids || []).sort()) !==
+        JSON.stringify([...c.evidence_ids].sort())
+    );
+    const cls = ["claim"];
+    if (c._deleted) cls.push("deleted");
+    else if (isAdded) cls.push("added");
+    else if (isModified) cls.push("modified");
+
+    const node = document.createElement('div');
+    node.className = cls.join(' ');
+
+    const ta = document.createElement('textarea');
+    ta.value = c.text;
+    ta.rows = Math.max(1, Math.ceil(c.text.length / 90));
+    ta.disabled = c._deleted;
+    ta.addEventListener('input', e => {
+      c.text = e.target.value;
+      autoResize(ta);
+    });
+    node.appendChild(ta);
+
+    const meta = document.createElement('div');
+    meta.className = "meta-row";
+
+    // Citations
+    c.evidence_ids.forEach((eid, ci) => {
+      const pill = document.createElement('span');
+      pill.className = "pill removable";
+      pill.textContent = eid;
+      pill.title = "Click to remove citation";
+      pill.onclick = () => {
+        c.evidence_ids.splice(ci, 1);
+        renderClaims();
+      };
+      meta.appendChild(pill);
+    });
+
+    // Add citation input
+    const adder = document.createElement('span');
+    adder.className = "pill";
+    adder.innerHTML = '+ <input type="text" placeholder="E#" />';
+    const input = adder.querySelector('input');
+    input.addEventListener('keydown', e => {
+      if (e.key === 'Enter') {
+        const v = input.value.trim().toUpperCase();
+        if (v && !c.evidence_ids.includes(v)) {
+          c.evidence_ids.push(v);
+          renderClaims();
+        }
+      }
+    });
+    meta.appendChild(adder);
+
+    // Confidence
+    const cs = document.createElement('select');
+    ['high', 'medium', 'low'].forEach(v => {
+      const o = document.createElement('option');
+      o.value = v; o.textContent = "conf: " + v;
+      if (v === c.confidence) o.selected = true;
+      cs.appendChild(o);
+    });
+    cs.onchange = () => { c.confidence = cs.value; };
+    meta.appendChild(cs);
+
+    // State badge
+    const badge = document.createElement('span');
+    badge.className = "badge";
+    badge.textContent = c._deleted ? "DELETED"
+      : isAdded ? "ADDED"
+      : isModified ? "MODIFIED" : "kept";
+    meta.appendChild(badge);
+
+    // Ungrounded warning
+    if (!c.evidence_ids.length && !c._deleted) {
+      const u = document.createElement('span');
+      u.className = "badge ungrounded";
+      u.textContent = "UNGROUNDED";
+      meta.appendChild(u);
+    }
+
+    // Row actions
+    const actions = document.createElement('span');
+    actions.className = "row-actions";
+    actions.style.marginLeft = "auto";
+    if (c._deleted) {
+      const r = document.createElement('button');
+      r.textContent = "Restore";
+      r.onclick = () => { c._deleted = false; renderClaims(); };
+      actions.appendChild(r);
+    } else {
+      const d = document.createElement('button');
+      d.textContent = "Delete";
+      d.onclick = () => {
+        if (c.original_index === null) {
+          // Newly added — just splice it out
+          const idx = claims.indexOf(c);
+          if (idx >= 0) claims.splice(idx, 1);
+        } else {
+          c._deleted = true;
+        }
+        renderClaims();
+      };
+      actions.appendChild(d);
+    }
+    meta.appendChild(actions);
+
+    node.appendChild(meta);
+    root.appendChild(node);
+    autoResize(ta);
+  });
+}
+
+function autoResize(ta) {
+  ta.style.height = "auto";
+  ta.style.height = (ta.scrollHeight + 2) + "px";
+}
+
+function renderEvidence() {
+  const root = document.getElementById('evidence');
+  root.innerHTML = "";
+  PAYLOAD.evidence.forEach(ev => {
+    const node = document.createElement('div');
+    node.className = "evidence";
+    node.innerHTML = `
+      <div class="header">
+        [${ev.id}] source=${ev.source || ''} page=${ev.page} type=${ev.block_type || ''}
+        <button class="cite-btn" data-eid="${ev.id}">cite in focused claim</button>
+        ${ev.headings ? '<br/>section: ' + escapeHtml(ev.headings) : ''}
+      </div>
+      <pre>${escapeHtml(ev.text || '')}</pre>
+    `;
+    node.querySelector('.cite-btn').onclick = () => {
+      const focused = document.activeElement;
+      if (focused && focused.tagName === 'TEXTAREA') {
+        const idx = [...document.querySelectorAll('.claim textarea')].indexOf(focused);
+        if (idx >= 0) {
+          const visible = claims.filter(c => !(c._deleted && c.original_index === null));
+          if (!visible[idx].evidence_ids.includes(ev.id)) {
+            visible[idx].evidence_ids.push(ev.id);
+            renderClaims();
+            toast(`Cited ${ev.id}`);
+          }
+        }
+      } else {
+        toast('Click a claim first to focus it');
+      }
+    };
+    root.appendChild(node);
+  });
+}
+
+function addClaim() {
+  claims.push({
+    original_index: null,
+    text: "",
+    evidence_ids: [],
+    confidence: "medium",
+    _deleted: false,
+  });
+  renderClaims();
+  // focus the new textarea
+  const ts = document.querySelectorAll('.claim textarea');
+  if (ts.length) ts[ts.length - 1].focus();
+}
+
+function resetAll() {
+  if (!confirm("Discard all edits?")) return;
+  claims = PAYLOAD.claims.map((c, i) => ({
+    original_index: i,
+    text: c.text || "",
+    evidence_ids: [...(c.valid_citations || c.evidence_ids || [])],
+    confidence: c.confidence || "medium",
+    _deleted: false,
+  }));
+  renderClaims();
+}
+
+async function saveAndQuit(learn) {
+  // Filter out deleted-and-newly-added claims; keep deleted-originals
+  // (capture needs them to compute the DELETE diff).
+  const payload = {
+    learn,
+    edited_claims: claims
+      .filter(c => !(c._deleted && c.original_index === null))
+      .filter(c => !c._deleted)
+      .map(c => ({
+        original_index: c.original_index,
+        text: c.text,
+        evidence_ids: c.evidence_ids,
+        confidence: c.confidence,
+      })),
+  };
+  // Compute deletions explicitly (operator removed an original claim).
+  const keptIndices = new Set(payload.edited_claims
+    .map(c => c.original_index).filter(i => i !== null));
+  payload.deleted_original_indices = PAYLOAD.claims
+    .map((_, i) => i).filter(i => !keptIndices.has(i));
+
+  document.querySelectorAll('button').forEach(b => b.disabled = true);
+  toast('Saving...');
+  try {
+    const resp = await fetch('/save', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(payload),
+    });
+    const data = await resp.json();
+    document.body.innerHTML =
+      `<div style="padding: 3rem; text-align: center; font-family: sans-serif;">
+         <h2>Saved.</h2>
+         <p>${escapeHtml(data.message || '')}</p>
+         <p style="color:#666">You can close this tab.</p>
+       </div>`;
+  } catch (e) {
+    toast('Save failed: ' + e);
+    document.querySelectorAll('button').forEach(b => b.disabled = false);
+  }
+}
+
+function toast(msg) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  setTimeout(() => t.classList.remove('show'), 1800);
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, c => ({
+    '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'
+  })[c]);
+}
+
+renderClaims();
+renderEvidence();
+</script>
+</body>
+</html>

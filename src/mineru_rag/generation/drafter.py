@@ -170,9 +170,18 @@ class GroundedDrafter:
         self,
         task: str,
         evidence: EvidencePack,
+        lessons_prompt: str = "",
         temperature: float = 0.1,
     ) -> Draft:
-        """Generate a structured grounded draft for the task."""
+        """Generate a structured grounded draft for the task.
+
+        Args:
+            task: drafting task.
+            evidence: numbered evidence pack.
+            lessons_prompt: optional formatted lessons string to inject
+                (style rules + domain guidance + few-shot examples).
+                Pass "" when no lessons are available.
+        """
         if not evidence.items:
             return Draft(
                 task=task,
@@ -186,13 +195,21 @@ class GroundedDrafter:
                 raw_response="",
             )
 
+        system_prompt = SYSTEM_PROMPT
+        if lessons_prompt.strip():
+            system_prompt = (
+                SYSTEM_PROMPT
+                + "\n\nAdditional guidance learned from prior operator edits:\n"
+                + lessons_prompt.strip()
+            )
+
         user_prompt = _build_user_prompt(task, evidence.render_for_prompt())
 
         try:
             resp = self.client.chat(
                 model=self.model,
                 messages=[
-                    {"role": "system", "content": SYSTEM_PROMPT},
+                    {"role": "system", "content": system_prompt},
                     {"role": "user", "content": user_prompt},
                 ],
                 format="json",
