@@ -55,6 +55,8 @@ class Settings:
     ollama_drafter_model: str = os.getenv("OLLAMA_DRAFTER_MODEL", "gemma4:latest")
     ollama_auditor_model: str = os.getenv("OLLAMA_AUDITOR_MODEL", "qwen3:8b")
     ollama_planner_model: str = os.getenv("OLLAMA_PLANNER_MODEL", "gemma4:latest")
+    ollama_judge_model: str = os.getenv("OLLAMA_JUDGE_MODEL", "qwen3.5:9b")
+    eval_runs_dir: Path = Path(os.getenv("EVAL_RUNS_DIR", "./output/eval"))
 
     def ensure_dirs(self) -> None:
         """Create persistence directories if they don't exist."""

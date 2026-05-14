@@ -46,6 +46,14 @@ lessons_app = typer.Typer(
 )
 app.add_typer(lessons_app, name="lessons")
 
+eval_app = typer.Typer(
+    name="eval",
+    help="Evaluate whether drafts are well supported by the source material.",
+    no_args_is_help=True,
+    add_completion=False,
+)
+app.add_typer(eval_app, name="eval")
+
 console = Console()
 
 
@@ -372,6 +380,225 @@ def lessons_deactivate(lesson_id: str) -> None:
     else:
         console.print(f"[red]No lesson {lesson_id}[/red]")
         raise typer.Exit(1)
+
+
+# ----------------------------------------------------------------------------
+# `goodman eval ...` — support evaluation
+# ----------------------------------------------------------------------------
+
+
+@eval_app.command(
+    "support", help="Run a support evaluation over a YAML dataset."
+)
+def eval_support(
+    dataset_path: Path = typer.Argument(..., help="Path to dataset YAML."),
+    no_fact_recall: bool = typer.Option(
+        False, "--no-fact-recall", help="Skip per-fact recall."
+    ),
+    no_lessons: bool = typer.Option(
+        False, "--no-lessons", help="Run without injecting learned lessons (A/B baseline)."
+    ),
+    no_planner: bool = typer.Option(
+        False, "--no-planner", help="Skip query planner."
+    ),
+    top_k: int = typer.Option(8, "--top-k", "-k"),
+    judge_model: str | None = typer.Option(
+        None, "--judge", help="Override the judge model (Ollama tag)."
+    ),
+    markdown: bool = typer.Option(
+        False, "--markdown", help="Also write a markdown report alongside the JSON run."
+    ),
+) -> None:
+    from mineru_rag.eval import (
+        EvalConfig,
+        SupportEvaluator,
+        load_dataset,
+        print_run_to_console,
+        save_markdown_report,
+        save_run,
+    )
+
+    dataset = load_dataset(dataset_path)
+    cfg = EvalConfig(
+        use_lessons=not no_lessons,
+        use_planner=not no_planner,
+        run_audit=False,
+        top_k=top_k,
+        fact_recall=not no_fact_recall,
+        judge_model=judge_model,
+    )
+    console.print(
+        f"[bold]Evaluating[/bold] {dataset.name}  "
+        f"({len(dataset.questions)} questions)\n"
+    )
+    evaluator = SupportEvaluator(config=cfg)
+    run = evaluator.evaluate(dataset)
+
+    run_path = save_run(run)
+    console.print(f"\n[green]Run saved:[/green] {run_path}")
+
+    run_dict = run.to_dict()
+    print_run_to_console(run_dict, console=console)
+
+    if markdown:
+        md_path = run_path.with_suffix(".md")
+        save_markdown_report(run_dict, md_path)
+        console.print(f"[green]Markdown report:[/green] {md_path}")
+
+
+@eval_app.command(
+    "report",
+    help="Render a past eval run from console (or write markdown with --markdown).",
+)
+def eval_report(
+    run_id: str = typer.Argument(..., help="Eval run ID (or part of filename)."),
+    markdown: bool = typer.Option(False, "--markdown", help="Write a markdown report next to the JSON."),
+) -> None:
+    from mineru_rag.eval import find_run, load_run, print_run_to_console, save_markdown_report
+
+    path = find_run(run_id)
+    if not path:
+        console.print(f"[red]No eval run found matching {run_id!r}.[/red]")
+        raise typer.Exit(1)
+    run = load_run(path)
+    print_run_to_console(run, console=console)
+    if markdown:
+        md_path = path.with_suffix(".md")
+        save_markdown_report(run, md_path)
+        console.print(f"\n[green]Markdown:[/green] {md_path}")
+
+
+@eval_app.command(
+    "diff",
+    help="Compare two eval runs side-by-side (e.g. with-lessons vs without).",
+)
+def eval_diff(
+    run_a: str = typer.Argument(..., help="First run ID or path."),
+    run_b: str = typer.Argument(..., help="Second run ID or path."),
+) -> None:
+    from mineru_rag.eval import diff_runs, find_run, load_run
+
+    def _resolve(arg: str) -> Path | None:
+        p = Path(arg)
+        return p if p.exists() else find_run(arg)
+
+    pa = _resolve(run_a)
+    pb = _resolve(run_b)
+    if not pa or not pb:
+        console.print("[red]One or both runs not found.[/red]")
+        raise typer.Exit(1)
+
+    a = load_run(pa)
+    b = load_run(pb)
+    console.rule(
+        f"{a.get('run_id','?')} ({a.get('dataset_name')}) vs "
+        f"{b.get('run_id','?')} ({b.get('dataset_name')})"
+    )
+    rows = diff_runs(a, b)
+    table = Table()
+    table.add_column("Metric")
+    table.add_column(f"A ({a.get('run_id','?')[:8]})", justify="right")
+    table.add_column(f"B ({b.get('run_id','?')[:8]})", justify="right")
+    table.add_column("Δ", justify="right")
+    for name, va, vb, delta in rows:
+        color = "green" if delta.startswith("+") and delta != "+0.0%" else (
+            "red" if delta.startswith("-") else "white"
+        )
+        table.add_row(name, va, vb, f"[{color}]{delta}[/{color}]")
+    console.print(table)
+
+
+@eval_app.command(
+    "bootstrap",
+    help="Generate a candidate dataset by sampling chunks from an ingested document.",
+)
+def eval_bootstrap(
+    source: str = typer.Argument(
+        ...,
+        help="Source filename as stored in Chroma metadata (e.g. 'contract.pdf').",
+    ),
+    out: Path | None = typer.Option(
+        None, "--out", help="Output YAML path. Defaults to eval/datasets/<stem>.yaml."
+    ),
+    n_batches: int = typer.Option(3, "--batches", help="LLM proposal batches."),
+    n_samples: int = typer.Option(8, "--samples", help="Chunks per batch."),
+    seed: int | None = typer.Option(None, "--seed"),
+    auto_accept: bool = typer.Option(
+        False,
+        "--auto-accept",
+        help="Skip interactive review and accept all proposals as-is.",
+    ),
+) -> None:
+    from mineru_rag.eval.bootstrap import (
+        BootstrapConfig,
+        DatasetBootstrapper,
+        candidates_to_dataset,
+    )
+    from mineru_rag.eval.dataset import save_dataset
+
+    bootstrapper = DatasetBootstrapper(
+        config=BootstrapConfig(n_batches=n_batches, n_samples=n_samples, seed=seed),
+    )
+    console.print(f"[bold]Proposing questions for[/bold] {source}...")
+    candidates = bootstrapper.propose(source)
+    if not candidates:
+        console.print("[red]No candidates generated. Is the document ingested?[/red]")
+        raise typer.Exit(1)
+
+    console.print(f"Got {len(candidates)} candidate questions.\n")
+    accepted = []
+    for i, c in enumerate(candidates, start=1):
+        if auto_accept:
+            accepted.append(c)
+            continue
+        console.rule(f"Candidate {i}/{len(candidates)}")
+        console.print(f"[bold]Q:[/bold] {c.question}")
+        console.print(f"[dim]difficulty: {c.difficulty}[/dim]")
+        if c.expected_facts:
+            console.print("Expected facts:")
+            for f in c.expected_facts:
+                console.print(f"  - {f}")
+        choice = typer.prompt(
+            "[a]ccept / [e]dit / [s]kip",
+            default="a",
+            show_default=True,
+        ).strip().lower()
+        if choice.startswith("s"):
+            continue
+        if choice.startswith("e"):
+            new_q = typer.prompt("Question", default=c.question)
+            facts_str = typer.prompt(
+                "Expected facts (semicolon-separated, blank to keep)",
+                default="; ".join(c.expected_facts),
+                show_default=False,
+            )
+            facts = [f.strip() for f in facts_str.split(";") if f.strip()]
+            difficulty = typer.prompt("Difficulty", default=c.difficulty)
+            accepted.append(
+                type(c)(
+                    question=new_q.strip(),
+                    expected_facts=facts,
+                    difficulty=difficulty,
+                    source_chunks=c.source_chunks,
+                )
+            )
+        else:
+            accepted.append(c)
+
+    if not accepted:
+        console.print("[yellow]Nothing accepted; not writing a dataset.[/yellow]")
+        raise typer.Exit(0)
+
+    dataset = candidates_to_dataset(source, accepted, include_negative=True)
+    out_path = (
+        Path(out) if out
+        else Path("eval/datasets") / f"{dataset.name}.yaml"
+    )
+    save_dataset(dataset, out_path)
+    console.print(
+        f"\n[green]Wrote dataset:[/green] {out_path} "
+        f"({len(dataset.questions)} questions; last one is a negative example)"
+    )
 
 
 # ----------------------------------------------------------------------------

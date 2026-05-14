@@ -236,28 +236,96 @@ saul_goodman/
             └── static/editor.html  ← self-contained browser editor
 ```
 
-Runtime output (gitignored):
 
+Plus dataset files live alongside the project:
+ 
+```
+eval/
+└── datasets/                    ← your YAML datasets, version-controllable
+    └── attention.yaml           ← sample
+```
+ 
+Runtime output (gitignored):
+ 
 ```
 output/
 ├── parsed/                      ← MinerU artifacts
 ├── chroma/                      ← vector DB
 ├── bm25/                        ← BM25 pickle
 ├── traces/                      ← trace_<id>.json + .html + _edited.json
-└── lessons/lessons.jsonl        ← accumulated learned knowledge
+├── lessons/lessons.jsonl        ← accumulated learned knowledge
+└── eval/                        ← eval_<dataset>_<id>.json (+ optional .md)
 ```
-
-## A/B test the improvement loop
-
+ 
+## Evaluation
+ 
+The point of evaluation here is one specific thing: **does what the draft says actually match what the source documents say?**
+ 
+The eval pipeline runs each question in a dataset through the full system, then a *separate, larger* judge model checks every generated claim against its cited evidence. The judge defaults to `qwen3.5:9b` (set `OLLAMA_JUDGE_MODEL` to change). Using the same model as the drafter is allowed but the system warns you — self-judging systematically over-rates the system's output.
+ 
+### What gets measured
+ 
+Per claim (3-way verdict from the judge):
+- **supported** — cited evidence directly states the claim
+- **partial** — evidence relates but doesn't fully state it, or claim overreaches
+- **unsupported** — evidence does not support the claim (or none was cited)
+For unsupported/partial claims with citations, a second judge pass checks whether the claim exists *anywhere* in the retrieved evidence — distinguishes "wrong citation" from "made up." Result is recorded as `in_corpus: true/false`.
+ 
+Plus three deterministic / non-LLM checks per question:
+- **Numeric exactness** — every number in a claim must appear in cited evidence (catches `$1.5M` vs `$1.2M`).
+- **Date exactness** — same, for dates.
+- **Refusal correctness** — for negative questions (`answerable: false`), did the system honestly refuse rather than fabricate?
+Plus, when expected facts are provided:
+- **Fact recall** — did the draft cover every expected fact?
+### Bootstrapping a dataset
+ 
+Writing 20 evaluation questions by hand is hours of work. The bootstrap flow cuts it to minutes: it samples chunks from your already-ingested document and asks the LLM to propose questions with expected facts. You then accept/edit/skip each one interactively.
+ 
 ```bash
-# Baseline — no lessons
-goodman answer "<task>" --no-lessons --no-prompt-edit
-
-# Loop-improved — uses accumulated lessons
-goodman answer "<task>" --no-prompt-edit
+# 1. Ingest your case file(s)
+goodman ingest path/to/contract.pdf
+ 
+# 2. Bootstrap a dataset (interactive review of each proposal)
+goodman eval bootstrap contract.pdf
+ 
+# 3. Run the eval
+goodman eval support eval/datasets/contract.yaml
 ```
-
-Compare claim count, faithfulness score, and citation usage between the two. After 5–10 review sessions on related tasks, the loop-improved drafts should consistently score better.
+ 
+The dataset YAML is human-friendly — edit it whenever you want, version-control it, copy it between environments.
+ 
+### A/B test the improvement loop
+ 
+```bash
+# Baseline — no lessons applied
+goodman eval support eval/datasets/contract.yaml --no-lessons --markdown
+ 
+# After running the system + reviewing edits a few times:
+goodman eval support eval/datasets/contract.yaml --markdown
+ 
+# Diff the two runs to see what changed
+goodman eval diff <baseline_run_id> <after_loop_run_id>
+```
+ 
+If the loop is doing its job, the second run should show a higher support score, fewer uncited claims, and better numeric/date exactness on the same questions.
+ 
+### Dataset format
+ 
+```yaml
+documents:
+  - contract_dispute.pdf
+questions:
+  - id: q1
+    question: "What was the settlement amount?"
+    expected_facts:
+      - "$1.2 million"
+    difficulty: easy
+  - id: q2
+    question: "Were punitive damages awarded?"
+    answerable: false      # negative example: correct response is to refuse
+```
+ 
+Only `question` is required. Everything else is optional and only kicks in if you provide it.
 
 ## Notes & caveats
 

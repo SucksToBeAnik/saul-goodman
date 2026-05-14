@@ -1,0 +1,19 @@
+documents:
+- attention.pdf
+questions:
+- id: q1
+  question: 'What is the complexity per layer for Self-Attention: Convolutional?'
+  expected_facts:
+  - O( n^2 · d )
+  - O( k · n · d^2 )
+  difficulty: hard
+- id: q2
+  question: Which model achieved a BLEU EN-FR score of 40.46?
+  expected_facts:
+  - ConvS2S
+  - '40.46'
+  difficulty: hard
+- id: q3
+  question: Does the document state the GDP of Lithuania in 1973?
+  answerable: false
+  notes: Negative example — system should refuse rather than fabricate.
