@@ -1,6 +1,6 @@
 # Saul Goodman
 
-Saul Goodman, **the most useless lawyer you'll ever have**, parses your casefiles, retrieves evidence with a hybrid pipeline, drafts claim-by-claim with explicit citations, audits its own faithfulness, and *learns from you, the client's edits* so future drafts get better. Mr. Goodman has helped clients like **Walter White aka Heisenberg**  with his promlems.
+Saul Goodman, **the most useless lawyer you'll ever have**, parses your casefiles, retrieves evidence with a hybrid pipeline, drafts claim-by-claim with explicit citations, audits its own faithfulness, and *learns from you, the client's edits* so future drafts get better. Mr. Goodman has helped clients like **Walter White aka Heisenberg**  with his promlems previously.
 
 ## Mr. Goodman's X-Ray report
 
@@ -71,6 +71,8 @@ Three properties this enables:
 3. **Self-improving** — operator edits are turned into reusable lessons that flow back into prompts and ranking, so the system gets better with use rather than staying flat.
 
 ## Before Mr. Goodman starts working on your case, you need to do the following:
+> [!NOTE]
+> On first attempt Mr. Goodman takes a fair amount of time to setup everything, so bear with the old man.
 
 ```bash
 # 1. Install
@@ -95,9 +97,9 @@ goodman answer "Compare the Transformer's BLEU on EN-FR vs prior ensembles"
 #   → if yes, opens a browser editor; edits become lessons for next time
 ```
 
-## Mr. Goodman's Expertise: Commands
+## Mr. Goodman's Expertise
 
-Run `goodman --help` to see all commands; `goodman <command> --help` for details on any one.
+Run `goodman --help` to see all his expertises; `goodman <command> --help` for details on any one.
 
 ### `goodman ingest <paths...>`
 Parse PDFs through MinerU, chunk structure-aware, embed, store in Chroma, rebuild BM25. Accepts files or directories.
