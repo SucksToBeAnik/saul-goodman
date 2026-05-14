@@ -5,16 +5,16 @@
 output/
 parsed/
 chroma/
+traces/
 
 # Local env config
 .env
 .env.local
 .env.*.local
 
-# Sample PDFs / test data (uncomment if you don't want these tracked)
-# data/
-# pdfs/
-# *.pdf
+# Sample PDFs / test data
+data/
+*.pdf
 
 # Downloaded model weights / caches (if you ever set HF_HOME locally)
 .cache/

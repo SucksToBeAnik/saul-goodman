@@ -15,6 +15,7 @@ from rich.console import Console
 from rich.table import Table
 
 from mineru_rag.ingest import ingest_pdfs
+from mineru_rag.retrieval.bm25 import BM25Index
 
 app = typer.Typer(add_completion=False)
 console = Console()
@@ -26,6 +27,9 @@ def main(
     lang: str = typer.Option("en", help="Document language hint"),
     force_reparse: bool = typer.Option(
         False, "--force-reparse", help="Ignore parsed-output cache"
+    ),
+    skip_bm25: bool = typer.Option(
+        False, "--skip-bm25", help="Don't rebuild the BM25 index"
     ),
 ) -> None:
     pdf_paths: list[Path] = []
@@ -49,6 +53,11 @@ def main(
     for s in stats:
         table.add_row(s["source"], str(s["num_blocks"]), str(s["num_chunks"]))
     console.print(table)
+
+    if not skip_bm25:
+        console.print("\n[bold]Rebuilding BM25 index...[/bold]")
+        n = BM25Index().build_from_chroma()
+        console.print(f"[green]BM25 index rebuilt with {n} documents.[/green]")
 
 
 if __name__ == "__main__":

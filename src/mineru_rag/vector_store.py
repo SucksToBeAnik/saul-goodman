@@ -37,8 +37,6 @@ class VectorStore:
             metadata={"hnsw:space": "cosine"},
         )
 
-    # ----- writes ---------------------------------------------------------- #
-
     def upsert(
         self,
         chunks: list[Chunk],
@@ -71,8 +69,6 @@ class VectorStore:
         """Remove all chunks belonging to a given source document."""
         self.collection.delete(where={"source": source})
 
-    # ----- reads ----------------------------------------------------------- #
-
     def query(
         self,
         query_embedding: list[float],
@@ -85,7 +81,6 @@ class VectorStore:
             n_results=top_k,
             where=where,
         )
-        # Chroma returns parallel lists wrapped in an outer list per query.
         ids = result["ids"][0]
         docs = result["documents"][0]
         metas = result["metadatas"][0]
