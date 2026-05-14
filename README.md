@@ -79,13 +79,14 @@ Three properties this enables:
 uv sync
 
 # 2. Config
-cp env.example.txt .env
+cp env.example .env
 
 # 3. Start Ollama in another terminal and pull a model
 ollama serve
 ollama pull gemma4:latest
 ollama pull qwen3:8b
-# make sure both of them are running
+ollama pull qwen3.5:9b
+# make sure all three of them are running, if your machine doesn't have the capacity change the OLLAMA_JUDGE_MODEL in env to same model as the others.
 
 # 4. Ingest your PDFs
 goodman ingest path/to/pdfs/
